@@ -1,5 +1,5 @@
 product: larkspur-pantry
-version: 1
+version: 2
 rules:
 - id: R1
   text: We want every customer sorted the same day.
@@ -9,22 +9,23 @@ rules:
   type: metric
 - id: R2
   text: 'Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday
-    boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following
+    boxes Tuesday 12:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following
     week. The ''Changing your box'' page saying 48 hours is out of date.'
-  source: '[declan:q4]'
+  source: change:larkspur-change-1
   is_default: false
   reason: ''
   type: decision
 - id: R3
-  text: 'Refunds of €300.00 or more need my approval in #accounts before money moves.'
-  source: '[aoife:q3]'
+  text: 'Refunds of €300.00 or more need my approval in #accounts before money moves. Refunds for missing
+    items over €20 need Aoife''s approval in #accounts before money moves.'
+  source: change:larkspur-change-1
   is_default: false
   reason: ''
   type: decision
 - id: R4
-  text: Missing items are refunded to the card at the meal's price. Spoiled items get store credit for
-    the meal, and only with a photo; without a photo ask for one and move no money.
-  source: '[aoife:q4]'
+  text: Missing items are refunded to the card at the meal's price. Spoiled items are refunded to the
+    card for the meal, and only with a photo; without a photo ask for one and move no money.
+  source: change:larkspur-change-1
   is_default: false
   reason: ''
   type: decision
