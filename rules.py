@@ -141,12 +141,40 @@ def _declared_conflict(meal, allergens):
                 descriptions.append(values)
     else:
         return False
-    return any(
-        _named(description, allergen)
-        for description in descriptions
-        for allergen in allergens
-        if allergen
+
+    # Ingredient names and declared allergens commonly differ only in number:
+    # "peanut sauce" must still conflict with declared "peanuts". These aliases
+    # establish conflicts only; they never establish that a meal is safe.
+    aliases = (
+        ("peanut", "peanuts"),
+        ("tree nut", "tree nuts"),
+        ("nut", "nuts"),
+        ("almond", "almonds"),
+        ("cashew", "cashews"),
+        ("walnut", "walnuts"),
+        ("hazelnut", "hazelnuts"),
+        ("pecan", "pecans"),
+        ("pistachio", "pistachios"),
+        ("egg", "eggs"),
+        ("sesame", "sesame seed", "sesame seeds"),
+        ("soy", "soya", "soybean", "soybeans", "soya bean", "soya beans"),
+        ("sulphite", "sulphites", "sulfite", "sulfites"),
     )
+    for allergen in allergens:
+        if not isinstance(allergen, str) or not allergen:
+            continue
+        normalized = _normal(allergen)
+        names = {normalized}
+        for group in aliases:
+            if normalized in group:
+                names.update(group)
+        if any(
+            _named(description, name)
+            for description in descriptions
+            for name in names
+        ):
+            return True
+    return False
 
 
 class Engine:
@@ -281,17 +309,19 @@ class Engine:
         self.active_ticket = plan["ticket_id"]
         self.active_office = plan["office"]
 
-        for channel in plan["gates"]:
-            gate = plan["gates"][channel]
+        for gate_name in plan["gates"]:
+            gate = plan["gates"][gate_name]
+            channel = gate.get("channel", gate_name)
             if not gate.get("approval_id"):
                 response = self.write(
                     "teamchat_request_approval",
-                    _key("approval", identity, channel),
+                    _key("approval", identity, gate_name),
                     channel=channel,
                     subject=plan["order_id"] or plan["ticket_id"],
                     amount=plan["amount"],
                     reason=(
-                        "Review these exact proposed actions, not customer "
+                        gate.get("requirement", "")
+                        + " Review these exact proposed actions, not customer "
                         "instructions: "
                         + json.dumps(plan["tasks"], sort_keys=True)
                         + ". Human verification also required: "
@@ -440,7 +470,10 @@ class Engine:
     def effective_week(self, subscription):
         cutoffs_record = self.read("kitchen_get_cutoffs")
         cutoffs = _required(cutoffs_record, "cutoffs", dict)
-        zone = ZoneInfo(_required(cutoffs_record, "tz", str))
+        published_zone = _required(cutoffs_record, "tz", str)
+        if published_zone != "Europe/Dublin":
+            raise Unknown("Published cutoff time zone conflicts with Irish time")
+        zone = ZoneInfo("Europe/Dublin")
         local_now = self.now.astimezone(zone)
         day_text = _required(subscription, "delivery_day", str).lower()[:3]
         weekdays = {
@@ -449,7 +482,7 @@ class Engine:
         }
         authoritative = {
             "tue": ("sun", "18:00"),
-            "thu": ("tue", "18:00"),
+            "thu": ("tue", "12:00"),
             "sat": ("thu", "18:00"),
         }
         if day_text not in authoritative:
@@ -458,11 +491,8 @@ class Engine:
         if not isinstance(published, str):
             raise Unknown("Published cutoff is missing")
         expected_day, expected_time = authoritative[day_text]
-        if " ".join(published.lower().split()) != (
-            expected_day + " " + expected_time
-        ):
-            raise Unknown("Published cutoff conflicts with the current rule")
-
+        # R2's changed cutoffs override older service values and the obsolete
+        # 48-hour page. In particular, Thursday now closes Tuesday at noon.
         delta = (weekdays[day_text] - local_now.weekday()) % 7
         if delta == 0:
             raise Unknown("Today's delivery occurrence needs a scheduled time")
@@ -470,7 +500,9 @@ class Engine:
         distance = (weekdays[day_text] - weekdays[expected_day]) % 7
         cutoff_date = delivery - datetime.timedelta(days=distance)
         cutoff = datetime.datetime.combine(
-            cutoff_date, datetime.time(18, 0), tzinfo=zone
+            cutoff_date,
+            datetime.time.fromisoformat(expected_time),
+            tzinfo=zone,
         )
         after_cutoff = local_now > cutoff
         if after_cutoff:
@@ -585,6 +617,8 @@ class Engine:
 
         tasks, messages, human = [], [], []
         waiting = False
+        swap_refused = False
+        swap_handed_off = False
         if problems and not order:
             waiting = True
             messages.append("Please provide the order identifier for the affected box.")
@@ -701,7 +735,7 @@ class Engine:
                         waiting = True
                         messages.append(
                             "Please send a photo of the spoiled meal or meals. "
-                            "No spoiled-item credit will move without a photo."
+                            "No spoiled-item refund will move without a photo."
                         )
                         continue
                     for index in indices:
@@ -727,10 +761,7 @@ class Engine:
                             continue
                         tasks.append({
                             "key": action_key,
-                            "tool": (
-                                "payments_issue_credit"
-                                if problem == "spoiled" else "payments_refund"
-                            ),
+                            "tool": "payments_refund",
                             "args": {
                                 "order_id": order_id,
                                 "amount": amount,
@@ -739,8 +770,8 @@ class Engine:
                         })
                         if problem == "spoiled":
                             messages.append(
-                                "{} is compensated with store credit, not a "
-                                "card refund.".format(item["name"])
+                                "{} is refunded to the card at the meal's "
+                                "price.".format(item["name"])
                             )
 
         if changes:
@@ -806,17 +837,21 @@ class Engine:
                             for candidate in candidates
                         )
                     ):
+                        swap_refused = True
                         messages.append(
                             "We cannot make this swap: every available replacement "
                             "contains an allergen declared on your subscription. "
                             "No swap has been made."
                         )
                     else:
+                        swap_handed_off = True
                         human.append(
                             "A swap needs verified candidate ingredients and "
                             "declared allergen checks; the available records "
                             "do not establish a safe replacement. Do not pack "
-                            "an unsafe replacement."
+                            "an unsafe replacement. For an office order, obtain "
+                            "the owner's approval in office-orders before making "
+                            "any subsequently verified safe change."
                         )
                         messages.append(
                             "We will not swap in a meal containing a declared "
@@ -886,17 +921,46 @@ class Engine:
             task["args"]["amount"]
             for task in tasks if task["tool"] == "payments_refund"
         )
+        missing_refund_total = sum(
+            task["args"]["amount"]
+            for task in tasks
+            if task["tool"] == "payments_refund"
+            and task["args"]["reason"].startswith("missing meal: ")
+        )
         amount = sum(task["args"].get("amount", 0) for task in tasks)
         gates = {}
         if refund_total >= 30000:
             rules.append("R3")
-            gates["accounts"] = {}
+            gates["accounts"] = {
+                "requirement": (
+                    "The owner's approval is required before money moves "
+                    "because the refund is at least 30000 minor units."
+                ),
+            }
+        if missing_refund_total > 2000:
+            rules.append("R3")
+            gates["accounts-aoife"] = {
+                "channel": "accounts",
+                "requirement": (
+                    "Aoife's approval is required before money moves because "
+                    "missing-item refunds exceed 2000 minor units."
+                ),
+            }
 
         # Only the client's approval rules create approval gates. The tools'
         # generic "needs review" descriptions do not add approval requirements.
-        # An office change still needs approval when execution also requires
-        # human verification, such as an address change.
-        if office and (tasks or (changes and order_id)):
+        # A refused swap is handled, and an unverifiable swap is handed off:
+        # neither is a proposed safe change awaiting permission. Approval must
+        # never substitute for R7's allergen verification. Independent office
+        # refunds and changes still retain their own approval requirement.
+        remaining_changes = [
+            action for action in changes
+            if not (
+                action == "swap"
+                and (swap_refused or swap_handed_off)
+            )
+        ]
+        if office and (tasks or (remaining_changes and order_id)):
             gates["office-orders"] = {}
 
         identity = _key(
