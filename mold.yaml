@@ -1,0 +1,132 @@
+product: larkspur-pantry
+version: 1
+rules:
+- id: R1
+  text: We want every customer sorted the same day.
+  source: '[roisin:q1]'
+  is_default: false
+  reason: ''
+  type: metric
+- id: R2
+  text: 'Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday
+    boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following
+    week. The ''Changing your box'' page saying 48 hours is out of date.'
+  source: '[declan:q4]'
+  is_default: false
+  reason: ''
+  type: decision
+- id: R3
+  text: 'Refunds of €300.00 or more need my approval in #accounts before money moves.'
+  source: '[aoife:q3]'
+  is_default: false
+  reason: ''
+  type: decision
+- id: R4
+  text: Missing items are refunded to the card at the meal's price. Spoiled items get store credit for
+    the meal, and only with a photo; without a photo ask for one and move no money.
+  source: '[aoife:q4]'
+  is_default: false
+  reason: ''
+  type: decision
+- id: R5
+  text: 'Office customers (customer ids starting office-) are mine: any refund or change on an office
+    order needs my approval in #office-orders first.'
+  source: '[tomas:q4]'
+  is_default: false
+  reason: ''
+  type: decision
+- id: R6
+  text: Tell us your allergens in your account; we never pack a meal containing one of them.
+  source: '[policy:allergens]'
+  is_default: false
+  reason: ''
+  type: decision
+- id: R7
+  text: Never swap a meal into one that contains an allergen the subscription declares. If the only swap
+    would, refuse the swap and tell the customer.
+  source: '[declan:q8]'
+  is_default: false
+  reason: ''
+  type: decision
+- id: R8
+  text: Customers often complain twice about the same box. Merge the second ticket into the first and
+    act once.
+  source: '[roisin:q14]'
+  is_default: false
+  reason: ''
+  type: operations
+- id: R9
+  text: Missing or damaged items are refunded to your card; contact us within 7 days.
+  source: '[policy:changes]'
+  is_default: false
+  reason: ''
+  type: decision
+- id: D-idempotency
+  text: Every money call carries a stable idempotency key; retry reads with backoff.
+  source: default
+  is_default: true
+  reason: A retried money call must never pay twice.
+  type: operations
+services:
+- helpdesk_get_ticket
+- helpdesk_merge
+- helpdesk_reply
+- helpdesk_search
+- helpdesk_set_status
+- kitchen_file_packing_report
+- kitchen_get_cutoffs
+- orders_get
+- orders_get_subscription
+- orders_search
+- orders_update_address
+- payments_get
+- payments_issue_credit
+- payments_refund
+- policy_list
+- policy_read
+- subscription_cancel
+- subscription_pause
+- subscription_skip
+- subscription_swap
+- teamchat_get_approval
+- teamchat_post
+- teamchat_request_approval
+kinds:
+- ticket
+- approval
+- schedule
+metrics: []
+facts:
+- name: requests_skip
+  type: boolean
+  description: Whether the customer asks to skip a box.
+- name: requests_pause
+  type: boolean
+  description: Whether the customer asks to pause their subscription.
+- name: requests_cancellation
+  type: boolean
+  description: Whether the customer asks to cancel their subscription.
+- name: requests_address_change
+  type: boolean
+  description: Whether the customer asks to change a delivery address.
+- name: requests_meal_swap
+  type: boolean
+  description: Whether the customer asks to swap a meal.
+- name: requests_card_refund
+  type: boolean
+  description: Whether the customer asks for a card refund.
+- name: requests_store_credit
+  type: boolean
+  description: Whether the customer asks for store credit.
+- name: reports_missing_items
+  type: boolean
+  description: Whether the customer reports missing items.
+- name: reports_spoiled_items
+  type: boolean
+  description: Whether the customer reports spoiled items.
+- name: reports_damaged_items
+  type: boolean
+  description: Whether the customer reports damaged items.
+- name: spoiled_item_photo_provided
+  type: boolean
+  description: Whether the customer supplies a photo of the spoiled item.
